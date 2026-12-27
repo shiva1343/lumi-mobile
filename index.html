@@ -34,6 +34,8 @@ textarea::placeholder{color:var(--dim)}
 #mic svg{width:30px;height:30px;stroke:var(--text);transition:transform .6s ease,stroke .2s}
 #mic.on{border-color:var(--live);box-shadow:0 0 0 6px rgba(40,217,255,.12),0 0 28px rgba(40,217,255,.35)}
 #mic.on svg{stroke:var(--live);transform:rotate(60deg)}
+#mic.on{animation:pulse 1.4s ease-in-out infinite}
+@keyframes pulse{50%{box-shadow:0 0 0 10px rgba(40,217,255,.08),0 0 34px rgba(40,217,255,.5)}}
 #send{flex:1;height:52px;border-radius:var(--r);border:0;background:var(--accent);color:#0a0718;font-weight:650;cursor:pointer}
 #send:disabled{opacity:.45}
 #hint{font-size:13px;color:var(--dim);min-height:18px;grid-column:1/-1;margin:0}
@@ -70,7 +72,7 @@ h2{font-size:15px;font-weight:600;color:var(--dim);margin:var(--s4) 0 var(--s1)}
 #pairNote{color:var(--warn);font-size:14px}
 .linkbtn{background:none;border:0;color:var(--dim);font-size:13px;text-decoration:underline;padding:var(--s2) 0;cursor:pointer;align-self:flex-start;min-height:44px}
 #err{color:var(--bad);font-size:14px;margin:0}
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head>
 <body>
 <main id="app" hidden>
@@ -306,19 +308,55 @@ $('send').onclick = send;
 $('msg').addEventListener('input', () => $('send').disabled = !$('msg').value.trim());
 $('msg').addEventListener('keydown', e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(); });
 
-// ---- dictation (Web Speech API, the phone's own recogniser)
+// ---- dictation. R401: an iPhone home-screen app has no working Web Speech (missing, or it stops at once / hears
+// nothing / asks every time), so there the snowflake opens the keyboard and points at the keyboard's own dictation
+// mic, which works everywhere. Where Web Speech works: continuous, live text, stops by itself after a pause.
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-if (SR) {
-  const mic = $('mic'); mic.hidden = false; let rec = null, base = '';
+const IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const DT = Object.assign({silence: 2500, nothing: 8000, max: 90000}, window.__lumiDictT || {});
+let dictMode = !SR || (IOS && STANDALONE) || localStorage.getItem('lumi.dict') === 'kbd' ? 'kbd' : 'web';
+{
+  const mic = $('mic'), msg = $('msg'), hint = t => $('hint').textContent = t;
+  mic.hidden = false;
+  const KBD = IOS ? 'Tap the mic on the keyboard (bottom right) and speak, then tap Send.' : 'Use your keyboard\'s dictation mic, then tap Send.';
+  const keyboard = () => { msg.focus(); const n = msg.value.length; try { msg.setSelectionRange(n, n); } catch {} hint(KBD); };
+  let rec = null, base = '', heard = '', silenceT = 0, nothingT = 0, maxT = 0;
+  const clear = () => { clearTimeout(silenceT); clearTimeout(nothingT); clearTimeout(maxT); };
+  const setOn = on => { mic.classList.toggle('on', on); mic.setAttribute('aria-pressed', String(on)); mic.setAttribute('aria-label', on ? 'Stop dictation' : 'Dictate'); };
+  const fallback = why => { dictMode = 'kbd'; localStorage.setItem('lumi.dict', 'kbd'); keyboard(); hint(why + ' ' + KBD); };
+  const text = e => {   // finals + the live (interim) tail; iOS repeats earlier text inside later results — drop the repeats
+    const parts = [];
+    for (const r of e.results) { const t = r[0].transcript.trim(); if (!t) continue;
+      if (parts.length && t.startsWith(parts[parts.length - 1])) parts[parts.length - 1] = t; else parts.push(t); }
+    return parts.join(' ');
+  };
   mic.onclick = () => {
     if (rec) { rec.stop(); return; }
-    rec = new SR(); rec.lang = navigator.language || 'en-IN'; rec.interimResults = true; rec.continuous = false;
-    base = $('msg').value ? $('msg').value.trimEnd() + ' ' : '';
-    rec.onresult = e => { $('msg').value = base + [...e.results].map(r => r[0].transcript).join(''); $('send').disabled = !$('msg').value.trim(); };
-    rec.onerror = e => { $('hint').textContent = e.error === 'not-allowed' ? 'Allow the microphone for this page to dictate.' : 'Dictation stopped. Tap the snowflake to try again.'; };
-    rec.onend = () => { rec = null; mic.classList.remove('on'); mic.setAttribute('aria-pressed', 'false'); };
-    rec.start(); mic.classList.add('on'); mic.setAttribute('aria-pressed', 'true'); $('hint').textContent = 'Listening…';
+    if (dictMode === 'kbd') { keyboard(); return; }
+    try { rec = new SR(); } catch { fallback('Dictation is not available here.'); return; }
+    rec.lang = navigator.language || 'en-IN'; rec.interimResults = true; rec.continuous = true; rec.maxAlternatives = 1;
+    base = msg.value.trim() ? msg.value.trimEnd() + ' ' : ''; heard = ''; let failed = '';
+    rec.onstart = () => { setOn(true); hint('Listening… speak now. It stops by itself when you pause.'); };
+    rec.onresult = e => {
+      heard = text(e); msg.value = base + heard; $('send').disabled = !msg.value.trim();
+      clearTimeout(nothingT); clearTimeout(silenceT); silenceT = setTimeout(() => rec?.stop(), DT.silence);
+      hint('Listening… ' + (heard.length > 40 ? '…' + heard.slice(-40) : heard));
+    };
+    rec.onerror = e => { failed = e.error || 'error'; };
+    rec.onend = () => {
+      clear(); rec = null; setOn(false);
+      if (['not-allowed', 'service-not-allowed', 'audio-capture', 'language-not-supported'].includes(failed) && !heard) {
+        fallback(failed === 'not-allowed' ? 'The microphone is blocked for Lumi.' : 'Dictation does not work in this app.'); return; }
+      msg.value = (base + heard).trimEnd(); $('send').disabled = !msg.value.trim();
+      if (heard) { hint('Got it. Check the text, then tap Send.'); msg.focus(); }
+      else if (failed === 'network') hint('Dictation needs a connection. Try again, or use the keyboard mic.');
+      else hint('I did not hear anything. Tap the snowflake and speak, or use the keyboard mic.');
+    };
+    nothingT = setTimeout(() => rec?.stop(), DT.nothing);
+    maxT = setTimeout(() => rec?.stop(), DT.max);
+    try { rec.start(); setOn(true); hint('Listening…'); } catch { rec = null; fallback('Dictation could not start.'); }
   };
+  document.addEventListener('visibilitychange', () => { if (document.hidden && rec) rec.abort?.(); });
 }
 
 // ---- tabs
