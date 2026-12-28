@@ -40,6 +40,12 @@ header h1{font-size:17px;font-weight:650;letter-spacing:-.01em;margin:0}
 .bot{align-self:flex-start;background:var(--glass);border:1px solid var(--line);border-bottom-left-radius:4px}
 .bot code{font:12.5px ui-monospace,Menlo,monospace;background:rgba(255,255,255,.08);padding:1px 5px;border-radius:4px}
 .ann{border-left:2px solid var(--live);color:#bfefff;font-size:13.5px}
+/* R475: the laptop chat's small lines (tool steps, notes, errors), same look */
+.line{font-size:12px;color:var(--dim);max-width:100%;overflow-wrap:anywhere}
+.line.tool{align-self:flex-start;font-family:ui-monospace,Menlo,monospace;display:flex;gap:8px;align-items:center}
+.line.tool i{flex:none;width:6px;height:6px;border-radius:50%;background:var(--live);box-shadow:0 0 8px var(--live)}
+.line.note{align-self:center;text-align:center}
+.line.err{align-self:stretch;color:#ff8a8a;font-size:13px}
 .day{align-self:center;font-size:12px;color:var(--dim);padding:var(--s2) 0 0}
 @keyframes pop{from{opacity:0;transform:translateY(8px) scale(.97)}}
 /* origin + status: one quiet line under the text of a request */
@@ -342,7 +348,9 @@ function build() {
     if (x.t === 'you') {
       const c = cmdOf.get(x.n), mob = x.origin === 'mobile';
       rows.push({at, n: x.n, kind: 'you', st: c?.status, html: esc(x.text) + meta(mob ? 'phone' : 'laptop', c ? c.status : '', mob)});
-    } else rows.push({at, n: x.n, kind: 'bot', html: md(x.text), ann: x.t === 'announce', files: []});
+    } else if (x.t === 'tool' || x.t === 'error' || x.t === 'note')   // R475: every laptop chat line, styled like the laptop's
+      rows.push({at, n: x.n, kind: 'line', cls: x.t === 'error' ? 'err' : x.t, html: (x.t === 'tool' ? '<i></i>' : '') + esc(x.text)});
+    else rows.push({at, n: x.n, kind: 'bot', html: x.t === 'announce' ? '📣 ' + esc(x.text) : md(x.text), ann: x.t === 'announce', files: []});
   });
   const mirrored = new Set(cmdOf.values());
   for (const c of LOCAL) {
@@ -367,7 +375,8 @@ function build() {
   for (const r of rows) {
     const d = new Date(r.at).toDateString();
     if (d !== day) { day = d; html += `<div class="day">${d === new Date().toDateString() ? 'Today' : new Date(r.at).toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short'})}</div>`; }
-    if (r.kind === 'you') html += `<div class="msg you st-${r.st || 'none'}">${r.html}</div>`;
+    if (r.kind === 'line') html += `<div class="line ${r.cls}">${r.html}</div>`;
+    else if (r.kind === 'you') html += `<div class="msg you st-${r.st || 'none'}">${r.html}</div>`;
     else html += `<div class="msg bot${r.ann ? ' ann' : ''}">${r.html}${r.files.length ? `<div class="atts">${r.files.map(card).join('')}</div>` : ''}</div>`;
   }
   for (const a of ASKS) html += `<div class="msg bot ask" data-no="${a.no}">${a.answered ? `<p>${a.answered}</p>` :
@@ -404,7 +413,7 @@ function badge() {
   const top = Math.max(0, ...CH.items.map(x => x.n));
   if (seenN < 0) { if (!CH.no) return; seenN = top; }
   if (!document.hidden && nearBottom()) { seenN = top; localStorage.setItem('lumi.seen', String(seenN)); }
-  unread = CH.items.filter(x => x.n > seenN && x.t !== 'you').length + LOCAL.filter(c => c.unread).length;
+  unread = CH.items.filter(x => x.n > seenN && (x.t === 'bot' || x.t === 'announce')).length + LOCAL.filter(c => c.unread).length;
   if (!document.hidden && nearBottom()) { LOCAL.forEach(c => c.unread = false); unread = 0; }
   $('badge').hidden = !unread; $('badge').textContent = unread ? `${unread} new` : '';
   document.title = unread ? `(${unread}) Lumi` : 'Lumi';
@@ -542,8 +551,6 @@ async function refresh() {
 const grow = () => { const m = $('msg'); m.style.height = 'auto'; m.style.height = Math.min(m.scrollHeight + 2, innerHeight * .4) + 'px'; };
 async function send() {
   const text = $('msg').value.trim(); if (!text || !P) return;
-  if (Date.now() - LASTUV > LT.recheck) {   // R422: been a while since Face ID → check again before a command goes out
-    try { await passkey(crypto.getRandomValues(new Uint8Array(32))); } catch { $('hint').textContent = 'Face ID is needed to send.'; return; } }
   const c = {id: crypto.randomUUID(), text, t: Date.now(), status: 'sending'};
   LOCAL.push(c); saveLocal(); $('msg').value = ''; grow(); $('send').disabled = true; $('hint').textContent = '';
   render(); toBottom();
@@ -608,8 +615,13 @@ let dictMode = !SR || (IOS && STANDALONE) || localStorage.getItem('lumi.dict') =
 
 // ---- R422: Face ID lock (WebAuthn platform passkey, userVerification required). The PRF extension turns Face ID
 // into the vault key, so the secrets can't be read without it; where PRF is missing the app is still gated by Face ID.
-const LT = Object.assign({idle: 5 * 60e3, away: 60e3, recheck: 10 * 60e3, wait: 3000}, window.__lumiLockT || {});
-let VK = null, V = null, LASTUV = 0, ACT = Date.now(), HID = 0, STARTED_APP = false;
+// R477: unlock ONCE per app session. It locks again only after `away` in the background (30 min) — no idle lock, no
+// Face ID before each send. Approve still asks Face ID for that one approval. One Face ID prompt at a time, never a loop.
+const LT = Object.assign({away: 30 * 60e3, wait: 3000}, window.__lumiLockT || {});
+let VK = null, V = null, LASTUV = 0, HID = 0, STARTED_APP = false;
+let UVP = null;          // the WebAuthn get() in flight (only ever one)
+let UNL = null;          // the unlock in flight
+let NOAUTO = false;      // a Face ID was cancelled / blocked in this foreground: wait for a tap, don't prompt again
 const b64url = buf => b64(new Uint8Array(buf)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const sha256 = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)));
 const saveDev = () => localStorage.setItem('lumi.dev', JSON.stringify(D));
@@ -625,9 +637,12 @@ async function saveVault() {
   else D.plain = V;
   saveDev();
 }
-async function passkey(challenge, withPrf) {   // one Face ID check with this phone's passkey
-  const as = await navigator.credentials.get({publicKey: {challenge, rpId: location.hostname, timeout: 120000, userVerification: 'required',
-    allowCredentials: [{type: 'public-key', id: unb64url(D.cred)}], ...(withPrf && D.prf ? {extensions: {prf: {eval: {first: unb64(D.salt)}}}} : {})}});
+async function passkey(challenge, withPrf) {   // one Face ID check with this phone's passkey (never two at once)
+  while (UVP) { try { await UVP; } catch {} }
+  // allowCredentials = exactly this phone's passkey + UV required + no mediation: iOS goes to Face ID, no account picker
+  UVP = navigator.credentials.get({publicKey: {challenge, rpId: location.hostname, timeout: 120000, userVerification: 'required',
+    allowCredentials: [{type: 'public-key', id: unb64url(D.cred), transports: ['internal']}], ...(withPrf && D.prf ? {extensions: {prf: {eval: {first: unb64(D.salt)}}}} : {})}});
+  let as; try { as = await UVP; } finally { UVP = null; }
   if (!(new Uint8Array(as.response.authenticatorData)[32] & 4)) throw Object.assign(new Error('Face ID did not confirm it was you.'), {name: 'NotAllowedError'});
   LASTUV = Date.now();
   return as;
@@ -675,7 +690,7 @@ async function unlock() {
     VK = await vaultKey(r); const raw = unb64(D.vault);
     V = JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: enc.encode('vault:' + D.id)}, VK, raw.slice(12))));
   } else V = D.plain;
-  P = {id: D.id, a: D.a, r: D.r, t: V.t, s: V.s, k: V.k}; KEY = DKEY = null; ACT = Date.now();
+  P = {id: D.id, a: D.a, r: D.r, t: V.t, s: V.s, k: V.k}; KEY = DKEY = null;
   if (!V.k && D.hello) { showLock('wait'); return waitWelcome(); }
   if (!await getKey()) return;
   enterApp();
@@ -717,23 +732,36 @@ function enterApp() {
   setInterval(() => { if (P && !document.hidden) refresh(); }, 10000);
   window.addEventListener('online', () => P && refresh());
 }
-$('lockGo').onclick = async () => {
-  const mode = $('lockGo').dataset.mode; $('lockGo').disabled = true; $('lockErr').textContent = '';
-  try { mode === 'setup' ? await setup() : await unlock(); }
-  catch (err) { $('lockErr').textContent = err.name === 'NotAllowedError' ? 'Face ID was cancelled. Tap the button to try again.'
-    : err.name === 'NotSupportedError' ? 'This browser cannot use Face ID here. Open Lumi from the home screen on the iPhone.' : (err.message || 'That did not work. Try again.'); }
+const lockErrText = err => err.name === 'NotAllowedError' ? 'Face ID was cancelled. Tap anywhere to try again.'
+  : err.name === 'NotSupportedError' ? 'This browser cannot use Face ID here. Open Lumi from the home screen on the iPhone.' : (err.message || 'That did not work. Try again.');
+function tryUnlock() {   // R477: the one way to unlock (auto on open, the button, a tap anywhere): one at a time
+  if (UNL || P || $('lockGo').dataset.mode !== 'locked' || !D?.cred) return UNL;
+  $('lockErr').textContent = ''; $('lockGo').disabled = true;
+  UNL = unlock().catch(err => { NOAUTO = true; $('lockErr').textContent = lockErrText(err); })
+                .finally(() => { UNL = null; $('lockGo').disabled = false; });
+  return UNL;
+}
+function autoUnlock() { if (!NOAUTO && !document.hidden) tryUnlock(); }   // no tap needed where the browser allows it
+$('lockGo').onclick = async e => {
+  e.stopPropagation();
+  if ($('lockGo').dataset.mode === 'locked') return tryUnlock();
+  $('lockGo').disabled = true; $('lockErr').textContent = '';
+  try { await setup(); } catch (err) { $('lockErr').textContent = lockErrText(err).replace('Tap anywhere', 'Tap the button'); }
   finally { $('lockGo').disabled = false; }
 };
-for (const ev of ['pointerdown', 'keydown', 'input']) addEventListener(ev, () => { ACT = Date.now(); }, {passive: true, capture: true});
-setInterval(() => { if (P && Date.now() - ACT > LT.idle) lock(); }, Math.min(15000, LT.idle));
+$('lock').addEventListener('click', () => { if ($('lockGo').dataset.mode === 'locked') tryUnlock(); });   // a tap anywhere = the user gesture iOS wants
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { HID = Date.now(); return; }
-  if (P && HID && Date.now() - HID > LT.away) lock(); else if (P) refresh();
+  NOAUTO = false;   // back in the foreground: one automatic try again
+  if (P && HID && Date.now() - HID > LT.away) { lock(); autoUnlock(); }
+  else if (P) refresh();
+  else autoUnlock();
 });
+addEventListener('pageshow', e => { if (e.persisted && !P) { NOAUTO = false; autoUnlock(); } });   // iOS restores the PWA from its cache
 
 // ---- start
 if (PEND) startSetup();
-else if (D?.cred) { showLock('locked'); if (!document.hidden) unlock().catch(() => {}); }   // Face ID at once where allowed, else the button
+else if (D?.cred) { showLock('locked'); autoUnlock(); }   // Face ID at once where allowed, else the first tap anywhere
 else { screen('pair'); if (HADOLD || OLDPAIR) $('pairErr').textContent = 'Lumi now locks with Face ID and each phone needs the laptop\'s OK. Pair once more: on the laptop choose Pair phone.'; }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
