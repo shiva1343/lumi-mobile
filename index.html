@@ -512,7 +512,7 @@ async function refresh() {
     const snapIssue = issues.find(i => lab(i).has('snap'));
     let snap = snapIssue ? await unseal('snap', snapIssue.body) : null;
     if (snapIssue && !snap && Date.now() - KEYAT > 15000) {   // R422: the laptop replaced the read key (a phone was unpaired)
-      KEYAT = Date.now(); if (!await getKey()) return; snap = await unseal('snap', snapIssue.body); }
+      KEYAT = Date.now(); if (await getKey() !== true) return; snap = await unseal('snap', snapIssue.body); }
     renderLaptop(snap);
     let chat = issues.find(i => i.state === 'open' && lab(i).has('chat'));
     if (!chat && snap?.chat) try { chat = await gh('GET', `/issues/${snap.chat}`); } catch {}
@@ -668,7 +668,8 @@ async function setup() {   // a new pairing: passkey (Face ID) → vault → hel
     attestation: 'none', timeout: 120000, extensions: {prf: {eval: {first: salt}}}}});
   const pk = cred.response.getPublicKey?.(), ext = cred.getClientExtensionResults?.()?.prf || {};
   D = {v: 2, id: PEND.id, a: PEND.a, r: PEND.r, cred: b64url(cred.rawId), salt: b64(salt), prf: !!(ext.enabled || ext.results?.first),
-       pk: pk && cred.response.getPublicKeyAlgorithm?.() === -7 ? b64(new Uint8Array(pk)) : ''};
+       pk: pk && cred.response.getPublicKeyAlgorithm?.() === -7 ? b64(new Uint8Array(pk)) : '',
+       att: cred.response.attestationObject ? b64url(cred.response.attestationObject) : ''};   // R480: the laptop reads the key from this if pk is missing
   V = {s: PEND.s, t: PEND.t, k: null}; PEND = null; LASTUV = Date.now();
   VK = ext.results?.first ? await vaultKey(ext.results.first) : null;
   if (D.prf && !VK) {   // PRF only on a get (some iPhones): one more Face ID
@@ -678,7 +679,7 @@ async function setup() {   // a new pairing: passkey (Face ID) → vault → hel
   await saveVault();
   P = {id: D.id, a: D.a, r: D.r, t: V.t, s: V.s, k: null}; KEY = DKEY = null;
   const name = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Phone';
-  const it = await gh('POST', '/issues', {title: 'Pair', labels: ['hello'], body: await sealDev('hello', {name, pk: D.pk, cred: D.cred})});
+  const it = await gh('POST', '/issues', {title: 'Pair', labels: ['hello'], body: await sealDev('hello', {name, pk: D.pk, cred: D.cred, att: D.att || ''})});
   D.hello = it.number; saveDev();
   showLock('wait'); waitWelcome();
 }
@@ -692,8 +693,17 @@ async function unlock() {
   } else V = D.plain;
   P = {id: D.id, a: D.a, r: D.r, t: V.t, s: V.s, k: V.k}; KEY = DKEY = null;
   if (!V.k && D.hello) { showLock('wait'); return waitWelcome(); }
-  if (!await getKey()) return;
-  enterApp();
+  await keyThenApp();
+}
+async function keyThenApp() {   // R480: a missing key issue is a lag / network blip unless the laptop marked it revoked: retry, never re-pair
+  for (let i = 0; P && D; i++) {
+    let r = false;
+    try { r = await getKey(); } catch (err) { $('lockErr').textContent = err.message; }
+    if (r === true) return enterApp();
+    if (r === 'gone' || !D) return;
+    if (i === 1) showLock('wait', 'Getting this phone\'s key from the laptop… Lumi keeps trying by itself.');
+    await new Promise(res => setTimeout(res, LT.wait));
+  }
 }
 async function waitWelcome() {
   while (P && !P.k && D?.hello) {
@@ -701,19 +711,28 @@ async function waitWelcome() {
       for (const cm of await gh('GET', `/issues/${D.hello}/comments?per_page=100`) || []) {
         const w = await unsealDev('welcome', cm.body); if (!w) continue;
         if (!w.ok) return forget('The laptop did not approve this phone. Pair again from the laptop if that was you.');
-        delete D.hello; saveDev();
-        if (await getKey()) enterApp();
-        return;
+        delete D.hello; if (w.key) D.keyNo = w.key; saveDev();
+        return keyThenApp();
       }
     } catch (err) { $('lockErr').textContent = err.message; }
     await new Promise(r => setTimeout(r, LT.wait));
   }
 }
 async function getKey() {   // the laptop's read key, sealed for this phone in its own "key" issue
-  const issues = await gh('GET', '/issues?labels=key&state=open&per_page=100') || [];
-  const it = issues.find(i => i.state !== 'closed' && (i.labels || []).some(l => l.name === 'key') && String(i.body || '').startsWith(`lumi2:${P.id}:`));
-  const v = it && await unsealDev('key', it.body);
-  if (!v?.k) { forget('This phone was unpaired on the laptop. To use it again, choose Pair phone on the laptop.'); return false; }
+  // R480: true = got it · 'gone' = the laptop unpaired this phone (forgotten) · false = not readable yet (retry later).
+  // Only an explicit "revoked:<this phone>" (or our own key issue closed as revoked) sends the phone back to pairing.
+  const mine = i => String(i?.body || '').startsWith(`lumi2:${P.id}:`);
+  const revoked = i => i && (i.body === `revoked:${P.id}` || (i.number === D.keyNo && i.state === 'closed' && /^revoked/.test(i.body || '')));
+  let it = null;
+  if (D.keyNo) { try { it = await gh('GET', `/issues/${D.keyNo}`); } catch {} }
+  if (!(mine(it) && it.state === 'open') && !revoked(it)) {
+    const issues = await gh('GET', '/issues?labels=key&state=all&per_page=100') || [];
+    it = issues.find(i => i.state === 'open' && mine(i)) || issues.find(i => i.body === `revoked:${P.id}`) || it;
+  }
+  if (revoked(it)) { forget('This phone was unpaired on the laptop. To use it again, choose Pair phone on the laptop.'); return 'gone'; }
+  const v = mine(it) && it.state === 'open' && await unsealDev('key', it.body);
+  if (!v?.k) return false;
+  if (D.keyNo !== it.number) { D.keyNo = it.number; saveDev(); }
   if (v.k !== V.k) { V.k = P.k = v.k; KEY = null; CH.no = null; await saveVault(); }
   return true;
 }
