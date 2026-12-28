@@ -369,7 +369,8 @@ function build() {
       rows.push({at, n: x.n, kind: 'you', st: c?.status, html: esc(x.text) + meta(mob ? 'phone' : 'laptop', c ? c.status : '', mob)});
     } else if (x.t === 'tool' || x.t === 'error' || x.t === 'note')   // R475: every laptop chat line, styled like the laptop's
       rows.push({at, n: x.n, kind: 'line', cls: x.t === 'error' ? 'err' : x.t, html: (x.t === 'tool' ? '<i></i>' : '') + esc(x.text)});
-    else rows.push({at, n: x.n, kind: 'bot', html: x.t === 'announce' ? '📣 ' + esc(x.text) : md(x.text), ann: x.t === 'announce', files: []});
+    else rows.push({at, n: x.n, kind: 'bot', html: x.t === 'announce' ? '📣 ' + esc(x.text) : x.t === 'said' ? '🔊 ' + esc(x.text) : md(x.text),
+                    ann: x.t === 'announce' || x.t === 'said', said: x.t === 'said', files: []});   // R498: said = spoken aloud on the laptop
   });
   const mirrored = new Set(cmdOf.values());
   for (const c of LOCAL) {
@@ -396,7 +397,7 @@ function build() {
     if (d !== day) { day = d; html += `<div class="day">${d === new Date().toDateString() ? 'Today' : new Date(r.at).toLocaleDateString(undefined, {weekday: 'short', day: 'numeric', month: 'short'})}</div>`; }
     if (r.kind === 'line') html += `<div class="line ${r.cls}">${r.html}</div>`;
     else if (r.kind === 'you') html += `<div class="msg you st-${r.st || 'none'}">${r.html}</div>`;
-    else html += `<div class="msg bot${r.ann ? ' ann' : ''}">${r.html}${r.files.length ? `<div class="atts">${r.files.map(card).join('')}</div>` : ''}</div>`;
+    else html += `<div class="msg bot${r.ann ? ' ann' : ''}${r.said ? ' said' : ''}">${r.html}${r.files.length ? `<div class="atts">${r.files.map(card).join('')}</div>` : ''}</div>`;
   }
   for (const a of ASKS) html += `<div class="msg bot ask" data-no="${a.no}">${a.answered ? `<p>${a.answered}</p>` :
     `<h4>Lumi needs your OK</h4><p>Lumi wants to ${esc(a.what)}.</p>${a.detail ? `<pre>${esc(a.detail)}</pre>` : ''}<div class="btns"><button type="button" data-ok="0">Deny</button><button type="button" class="yes" data-ok="1">Approve</button></div>`}</div>`;
@@ -473,10 +474,13 @@ async function answer(b) {
   el.querySelectorAll('button').forEach(x => x.disabled = true);
   try {
     const ok = b.dataset.ok === '1';
-    let uv;   // R422: an Approve needs Face ID — the laptop checks the passkey's signature for exactly this approval
-    if (ok) { const as = await passkey(await sha256(`lumi-approve:${a.no}:${a.c}:1`));
-      uv = {ad: b64url(as.response.authenticatorData), cd: b64url(as.response.clientDataJSON), sig: b64url(as.response.signature)}; }
-    await gh('POST', `/issues/${a.no}/comments`, {body: await sealDev('answer', ok ? {ok, uv} : {ok})});
+    let yes = {};   // R496: one tap — signed by this unlocked session's key (Face ID only if there's no session yet)
+    if (ok) {
+      if (!SESS) { const ns = await newSession(); keepSession(ns, await passkey(ns.challenge)); }
+      const sig = await crypto.subtle.sign({name: 'ECDSA', hash: 'SHA-256'}, SESS.key, enc.encode(`lumi-approve:${a.no}:${a.c}:1`));
+      yes = {sess: SESS.b, ssig: b64url(sig)};
+    }
+    await gh('POST', `/issues/${a.no}/comments`, {body: await sealDev('answer', ok ? {ok, ...yes} : {ok})});
     a.answered = b.dataset.ok === '1' ? 'Approved.' : 'Denied.'; $('err').textContent = ''; render();
     setTimeout(() => { ASKS = ASKS.filter(x => x !== a); render(); }, 2500);
   } catch (err) { $('err').textContent = err.name === 'NotAllowedError' ? 'Face ID was cancelled, so nothing was approved.' : err.message; el.querySelectorAll('button').forEach(x => x.disabled = false); }
@@ -636,12 +640,24 @@ let dictMode = !SR || (IOS && STANDALONE) || localStorage.getItem('lumi.dict') =
 // ---- R422: Face ID lock (WebAuthn platform passkey, userVerification required). The PRF extension turns Face ID
 // into the vault key, so the secrets can't be read without it; where PRF is missing the app is still gated by Face ID.
 // R477: unlock ONCE per app session. It locks again only after `away` in the background (30 min) — no idle lock, no
-// Face ID before each send. Approve still asks Face ID for that one approval. One Face ID prompt at a time, never a loop.
+// Face ID before each send. R496: Approve is one tap, signed by the session key from the unlock. One Face ID prompt at a time, never a loop.
 const LT = Object.assign({away: 30 * 60e3, wait: 3000}, window.__lumiLockT || {});
 let VK = null, V = null, LASTUV = 0, HID = 0, STARTED_APP = false;
 let UVP = null;          // the WebAuthn get() in flight (only ever one)
 let UNL = null;          // the unlock in flight
 let NOAUTO = false;      // a Face ID was cancelled / blocked in this foreground: wait for a tap, don't prompt again
+// R496: a session key, made fresh at each unlock and bound to that unlock's Face ID: the unlock assertion signs
+// sha256("lumi-session:<dev>:<spki>:<t>"). While the app stays unlocked an Approve is one tap: the session key signs
+// "lumi-approve:<no>:<nonce>:1" and the laptop checks both signatures. The private key can't be exported and lives in
+// memory only (gone on lock / reload / unpair).
+let SESS = null;         // {key: CryptoKey (private), b: {spki, t, uv}}
+async function newSession() {
+  const kp = await crypto.subtle.generateKey({name: 'ECDSA', namedCurve: 'P-256'}, false, ['sign']);
+  const spki = b64(new Uint8Array(await crypto.subtle.exportKey('spki', kp.publicKey))), t = Date.now();
+  return {kp, spki, t, challenge: await sha256(`lumi-session:${D.id}:${spki}:${t}`)};
+}
+const asUv = as => ({ad: b64url(as.response.authenticatorData), cd: b64url(as.response.clientDataJSON), sig: b64url(as.response.signature)});
+const keepSession = (ns, as) => { SESS = {key: ns.kp.privateKey, b: {spki: ns.spki, t: ns.t, uv: asUv(as)}}; };
 const b64url = buf => b64(new Uint8Array(buf)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
 const sha256 = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)));
 const saveDev = () => localStorage.setItem('lumi.dev', JSON.stringify(D));
@@ -704,14 +720,15 @@ async function setup() {   // a new pairing: passkey (Face ID) → vault → hel
   showLock('wait'); waitWelcome();
 }
 async function unlock() {
-  const as = await passkey(crypto.getRandomValues(new Uint8Array(32)), true);
+  const ns = await newSession();
+  const as = await passkey(ns.challenge, true);
   if (D.prf) {
     const r = as.getClientExtensionResults?.()?.prf?.results?.first;
     if (!r) throw new Error('Face ID worked but the keys did not open. Pair again from the laptop.');
     VK = await vaultKey(r); const raw = unb64(D.vault);
     V = JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: enc.encode('vault:' + D.id)}, VK, raw.slice(12))));
   } else V = D.plain;
-  P = {id: D.id, a: D.a, r: D.r, t: V.t, s: V.s, k: V.k}; KEY = DKEY = null;
+  P = {id: D.id, a: D.a, r: D.r, t: V.t, s: V.s, k: V.k}; KEY = DKEY = null; keepSession(ns, as);
   if (!V.k && D.hello) { showLock('wait'); return waitWelcome(); }
   await keyThenApp();
 }
@@ -757,11 +774,11 @@ async function getKey() {   // the laptop's read key, sealed for this phone in i
   return true;
 }
 function forget(msg) {   // unpaired / refused: wipe everything, back to the pairing screen
-  localStorage.removeItem('lumi.dev'); D = null; P = V = VK = null; KEY = DKEY = null; wipeView();
+  localStorage.removeItem('lumi.dev'); D = null; SESS = null; P = V = VK = null; KEY = DKEY = null; wipeView();
   screen('pair'); $('pairErr').textContent = msg;
 }
 function wipeView() { ETAG.clear(); LOCAL.length = 0; CH.items = []; CH.no = null; ASKS = []; SIG = ''; log.innerHTML = ''; for (const k in RES) delete RES[k]; for (const k in RES_AT) delete RES_AT[k]; }
-function lock() { if (!P) return; P = V = VK = null; KEY = DKEY = null; wipeView(); closeViewer(); showLock('locked'); }
+function lock() { if (!P) return; SESS = null; P = V = VK = null; KEY = DKEY = null; wipeView(); closeViewer(); showLock('locked'); }
 function enterApp() {
   screen('app');
   if (!STANDALONE && sessionStorage.getItem('lumi.safari') && /iPhone|iPad/.test(navigator.userAgent))
