@@ -292,13 +292,32 @@ async function unseal(kind, s) {
 }
 
 // ---- GitHub Issues API (token scoped to the inbox repo only)
+// R487: GETs are conditional (If-None-Match → 304, which doesn't count against GitHub's limit); the body is kept in
+// memory per URL. Only a rate-limit error makes the phone wait (RL_UNTIL); otherwise it polls every 5 s.
+const ETAG = new Map();   // url → {tag, body}
+let RL_UNTIL = 0;
+function rateWait(r) {
+  if (r.status !== 403 && r.status !== 429) return 0;
+  const ra = r.headers.get('Retry-After'); if (ra && /^\d+$/.test(ra)) return +ra * 1000;
+  if (r.headers.get('X-RateLimit-Remaining') === '0') {
+    const reset = +r.headers.get('X-RateLimit-Reset'); return reset ? Math.max(1000, reset * 1000 - Date.now() + 1000) : 60e3; }
+  return r.status === 429 ? 60e3 : 0;
+}
 async function gh(method, path, body) {
-  const r = await fetch(`${P.a}/repos/${P.r}${path}`, {method, cache: 'no-store',
-    headers: {Authorization: `Bearer ${P.t}`, Accept: 'application/vnd.github+json', ...(body ? {'Content-Type': 'application/json'} : {})},
+  if (Date.now() < RL_UNTIL) throw new Error(`GitHub asked Lumi to slow down. Trying again in ${Math.ceil((RL_UNTIL - Date.now()) / 1000)} s.`);
+  const url = `${P.a}/repos/${P.r}${path}`, old = method === 'GET' ? ETAG.get(url) : null;
+  const r = await fetch(url, {method, cache: 'no-store',
+    headers: {Authorization: `Bearer ${P.t}`, Accept: 'application/vnd.github+json', ...(old ? {'If-None-Match': old.tag} : {}),
+              ...(body ? {'Content-Type': 'application/json'} : {})},
     body: body ? JSON.stringify(body) : undefined});
+  if (r.status === 304 && old) return old.body;
   if (r.status === 401) throw new Error('The phone key was rejected. Make a new token and pair again from Lumi.');
+  const w = rateWait(r); if (w) { RL_UNTIL = Date.now() + w; throw new Error(`GitHub asked Lumi to slow down. Trying again in ${Math.ceil(w / 1000)} s.`); }
   if (!r.ok) throw new Error(`GitHub said ${r.status}. Lumi will try again shortly.`);
-  return r.status === 204 ? null : r.json();
+  if (r.status === 204) return null;
+  const out = await r.json(), tag = r.headers.get('ETag');
+  if (method === 'GET' && tag) ETAG.set(url, {tag, body: out});
+  return out;
 }
 async function blobBytes(f) {
   let raw;
@@ -503,6 +522,7 @@ const STARTED = Date.now();
 const slim = r => r && ({...r, files: (r.files || []).map(({data, ...f}) => f)});
 let busy = false;
 let KEYAT = 0;
+const POLL_MS = 5000;   // R489: fixed, not adaptive
 async function refresh() {
   if (busy || !P?.k) return; busy = true;
   try {
@@ -740,7 +760,7 @@ function forget(msg) {   // unpaired / refused: wipe everything, back to the pai
   localStorage.removeItem('lumi.dev'); D = null; P = V = VK = null; KEY = DKEY = null; wipeView();
   screen('pair'); $('pairErr').textContent = msg;
 }
-function wipeView() { LOCAL.length = 0; CH.items = []; CH.no = null; ASKS = []; SIG = ''; log.innerHTML = ''; for (const k in RES) delete RES[k]; for (const k in RES_AT) delete RES_AT[k]; }
+function wipeView() { ETAG.clear(); LOCAL.length = 0; CH.items = []; CH.no = null; ASKS = []; SIG = ''; log.innerHTML = ''; for (const k in RES) delete RES[k]; for (const k in RES_AT) delete RES_AT[k]; }
 function lock() { if (!P) return; P = V = VK = null; KEY = DKEY = null; wipeView(); closeViewer(); showLock('locked'); }
 function enterApp() {
   screen('app');
@@ -748,7 +768,7 @@ function enterApp() {
     $('hint').textContent = 'Paired in Safari. If you add Lumi to the home screen, open it there and pair once more.';
   render(true); refresh();
   if (STARTED_APP) return; STARTED_APP = true;
-  setInterval(() => { if (P && !document.hidden) refresh(); }, 10000);
+  setInterval(() => { if (P) refresh(); }, POLL_MS);   // R489: every 5 s while the app is open (iOS pauses it in the background)
   window.addEventListener('online', () => P && refresh());
 }
 const lockErrText = err => err.name === 'NotAllowedError' ? 'Face ID was cancelled. Tap anywhere to try again.'
@@ -776,7 +796,8 @@ document.addEventListener('visibilitychange', () => {
   else if (P) refresh();
   else autoUnlock();
 });
-addEventListener('pageshow', e => { if (e.persisted && !P) { NOAUTO = false; autoUnlock(); } });   // iOS restores the PWA from its cache
+addEventListener('pageshow', e => { if (e.persisted && !P) { NOAUTO = false; autoUnlock(); } else if (e.persisted && P) refresh(); });   // iOS restores the PWA from its cache
+addEventListener('focus', () => P && refresh());   // R487: back in the foreground: poll at once
 
 // ---- start
 if (PEND) startSetup();
