@@ -105,6 +105,13 @@ textarea::placeholder{color:var(--dim)}
 #scanBox i{position:absolute;inset:18%;border:2px solid var(--live);border-radius:12px;box-shadow:0 0 0 999px rgba(5,6,11,.35)}
 #pairErr{color:var(--bad);font-size:14px;min-height:20px}
 #pasteBox{display:flex;flex-direction:column;gap:var(--s3)}
+/* R422: Face ID lock */
+#lock{display:flex;flex-direction:column;align-items:flex-start;gap:var(--s3);padding:calc(env(safe-area-inset-top) + 22dvh) var(--s4) calc(env(safe-area-inset-bottom) + var(--s5));max-width:560px;margin:0 auto}
+#lock[hidden]{display:none}
+#lock svg{width:44px;height:44px;fill:none;stroke:var(--accent);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
+#lock h1{font-size:28px;margin:0} #lock p{color:var(--dim);margin:0;max-width:36ch}
+#lock .pbtn{align-self:stretch} #lockErr{color:var(--bad);font-size:14px;min-height:20px}
+#lock.wait svg{animation:lockpulse 1.6s ease-in-out infinite} @keyframes lockpulse{50%{opacity:.35}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head>
 <body>
@@ -127,11 +134,18 @@ textarea::placeholder{color:var(--dim)}
   <div class="top"><button id="vClose" type="button">Close</button><span id="vName"></span></div>
   <div id="vBody"></div>
 </section>
+<section id="lock" hidden aria-labelledby="lockTitle">
+  <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3M12 14.5v2"/></svg>
+  <h1 id="lockTitle">Lumi is locked</h1>
+  <p id="lockMsg">Only you can open Lumi and send commands to the laptop.</p>
+  <button id="lockGo" class="pbtn" type="button">Unlock with Face ID</button>
+  <p id="lockErr" role="alert"></p>
+</section>
 <section id="pair" hidden>
   <h1>Pair with your laptop</h1>
   <ol id="pairSteps">
     <li id="stepHome">On this iPhone: tap Share, then <b>Add to Home Screen</b> first. Then open Lumi from the home screen.</li>
-    <li>On the laptop, choose <b>Pair phone</b> at the top of Lumi and paste the token.</li>
+    <li>On the laptop, choose <b>Pair phone</b> at the top of Lumi and confirm with Touch ID.</li>
     <li>Here in the app, tap <b>Scan pairing code</b> and point the camera at the laptop's QR.</li>
   </ol>
   <button id="scanGo" class="pbtn" type="button">Scan pairing code</button>
@@ -140,7 +154,7 @@ textarea::placeholder{color:var(--dim)}
   <button id="pasteGo" class="pbtn alt" type="button">Paste pairing link instead</button>
   <div id="pasteBox" hidden>
     <p>On the laptop, click <b>Copy pairing link</b> in the Pair dialog. Then paste it here (Universal Clipboard or AirDrop).</p>
-    <textarea id="pairText" aria-label="Pairing link" placeholder="https://…/lumi-mobile/#k=…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+    <textarea id="pairText" aria-label="Pairing link" placeholder="https://…/lumi-mobile/#d=…" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
     <button id="pairUse" class="pbtn" type="button">Pair</button>
   </div>
   <p id="pairErr" role="alert"></p>
@@ -157,22 +171,29 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt
 // R399: on iPhone a home-screen app has its OWN storage (separate from Safari), so it can also pair from inside the
 // app: scan the laptop's QR with the camera (jsQR, bundled) or paste the pairing link.
 const STANDALONE = matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// R422: a pairing code is for ONE new device: its own secret (d, s) + the inbox token; the laptop's read key comes
+// later, sealed for this device, once the Mac's owner confirms with Touch ID. Everything secret is kept in a vault
+// that only opens with Face ID (WebAuthn passkey + PRF); nothing readable stays in this browser's storage.
+let PEND = null, OLDPAIR = false;
 function savePair(text) {
   const t = String(text || '').trim().replace(/\s+/g, '');
   const h = new URLSearchParams(t.includes('#') ? t.slice(t.indexOf('#') + 1) : t.replace(/^[^?]*\?/, ''));
-  const k = h.get('k'), tok = h.get('t'), r = h.get('r');
-  if (!(k && tok && r && /^[A-Za-z0-9_-]{40,}$/.test(k) && /^[\w.-]+\/[\w.-]+$/.test(r))) return false;
-  localStorage.setItem('lumi.pair', JSON.stringify({k, t: tok, r, a: h.get('a') || 'https://api.github.com'}));
+  const d = h.get('d'), sec = h.get('s'), tok = h.get('t'), r = h.get('r');
+  if (h.get('k') && !d) { OLDPAIR = true; return false; }
+  if (!(d && sec && tok && r && /^[A-Za-z0-9_-]{8,40}$/.test(d) && /^[A-Za-z0-9_-]{40,}$/.test(sec) && /^[\w.-]+\/[\w.-]+$/.test(r))) return false;
+  PEND = {id: d, s: sec, t: tok, r, a: h.get('a') || 'https://api.github.com'};
   return true;
 }
-const P = (() => {
-  if (location.hash.length > 1 && savePair(location.hash)) {
-    history.replaceState(null, '', location.pathname);
-    if (!STANDALONE) sessionStorage.setItem('lumi.safari', '1');
-  }
-  try { return JSON.parse(localStorage.getItem('lumi.pair')); } catch { return null; }
-})();
-function paired() { location.replace(location.pathname); }
+const loadDev = () => { try { return JSON.parse(localStorage.getItem('lumi.dev')); } catch { return null; } };
+let D = loadDev();       // {v, id, a, r, cred, salt, prf, pk, hello?, vault | plain}
+let P = null;            // unlocked: {id, a, r, t, s, k}
+const HADOLD = !!localStorage.getItem('lumi.pair');
+for (const k of ['lumi.pair', 'lumi.sent', 'lumi.chat']) localStorage.removeItem(k);   // R422: no plaintext secrets or chat left on the phone
+if (location.hash.length > 1) {
+  if (savePair(location.hash) && !STANDALONE) sessionStorage.setItem('lumi.safari', '1');
+  history.replaceState(null, '', location.pathname);
+}
+function paired() { stopScan(); startSetup(); }
 let scanStream = null, scanTimer = 0;
 function stopScan() {
   clearTimeout(scanTimer); scanTimer = 0;
@@ -204,7 +225,7 @@ async function startScan() {
       const code = jsQR(g.getImageData(0, 0, w, h).data, w, h, {inversionAttempts: 'attemptBoth'});
       if (code?.data) {
         if (savePair(code.data)) { stopScan(); paired(); return; }
-        $('pairErr').textContent = 'That QR is not a Lumi pairing code. Scan the one in Lumi\'s Pair phone dialog.';
+        $('pairErr').textContent = OLDPAIR ? 'That is an old pairing code. On the laptop, choose Pair phone again for a new one.' : 'That QR is not a Lumi pairing code. Scan the one in Lumi\'s Pair phone dialog.';
       }
     }
     scanTimer = setTimeout(tick, 180);
@@ -215,18 +236,38 @@ $('scanGo').onclick = startScan;
 $('scanStop').onclick = stopScan;
 $('pasteGo').onclick = async () => {
   $('pasteBox').hidden = false; $('pasteGo').hidden = true; $('pairText').focus();
-  try { const t = await navigator.clipboard?.readText?.(); if (t && t.includes('k=')) $('pairText').value = t; } catch {}
+  try { const t = await navigator.clipboard?.readText?.(); if (t && t.includes('d=')) $('pairText').value = t; } catch {}
 };
 $('pairUse').onclick = () => {
   if (savePair($('pairText').value)) { stopScan(); paired(); }
-  else $('pairErr').textContent = 'That is not a pairing link. Copy it again from Lumi\'s Pair phone dialog on the laptop.';
+  else $('pairErr').textContent = OLDPAIR ? 'That is an old pairing link. On the laptop, choose Pair phone again for a new one.' : 'That is not a pairing link. Copy it again from Lumi\'s Pair phone dialog on the laptop.';
 };
 document.addEventListener('visibilitychange', () => { if (document.hidden && scanStream) stopScan(); });
 
 // ---- crypto: same scheme as mobile.py (HKDF-SHA256 → AES-256-GCM, AAD = kind, "lumi1:" + base64(nonce + ct))
-let KEY;
+let KEY, DKEY;
+async function dkey() {   // this device's own key (commands, answers, hello; the laptop's welcome + key issue)
+  if (DKEY) return DKEY;
+  const raw = await crypto.subtle.importKey('raw', unb64url(P.s), 'HKDF', false, ['deriveKey']);
+  return DKEY = await crypto.subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: enc.encode('lumi-mobile'), info: enc.encode('lumi-mobile-v2 device')},
+    raw, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
+}
+async function sealDev(kind, obj) {
+  const n = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv: n, additionalData: enc.encode(`${kind}:${P.id}`)}, await dkey(), enc.encode(JSON.stringify(obj))));
+  const all = new Uint8Array(12 + ct.length); all.set(n); all.set(ct, 12);
+  return `lumi2:${P.id}:` + b64(all);
+}
+async function unsealDev(kind, s) {
+  const pre = `lumi2:${P.id}:`;
+  if (!s || !s.startsWith(pre)) return null;
+  try { const raw = unb64(s.slice(pre.length).trim());
+    return JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: enc.encode(`${kind}:${P.id}`)}, await dkey(), raw.slice(12))));
+  } catch { return null; }
+}
 async function key() {
   if (KEY) return KEY;
+  if (!P?.k) throw new Error('Waiting for the laptop key.');
   const raw = await crypto.subtle.importKey('raw', unb64url(P.k), 'HKDF', false, ['deriveKey']);
   return KEY = await crypto.subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: enc.encode('lumi-mobile'), info: enc.encode('lumi-mobile-v1 aes-gcm')},
     raw, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
@@ -238,7 +279,7 @@ async function seal(kind, obj) {
   return 'lumi1:' + b64(all);
 }
 async function unseal(kind, s) {
-  if (!s || !s.startsWith('lumi1:')) return null;
+  if (!s || !s.startsWith('lumi1:') || !P?.k) return null;
   try { const raw = unb64(s.slice(6).trim());
     return JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: enc.encode(kind)}, await key(), raw.slice(12))));
   } catch { return null; }
@@ -269,11 +310,11 @@ async function blobBytes(f) {
 // ---- R411/R413: ONE chat, like the laptop's. It shows the laptop conversation mirrored through the sealed "chat"
 // issue (both origins, full replies) plus this phone's own commands with their status, reply files as cards, and
 // approvals as a bubble. Everything is decrypted here; GitHub only stores ciphertext.
-const LOCAL = JSON.parse(localStorage.getItem('lumi.sent') || '[]');      // this phone's commands [{id,text,t,no,status,res,from?}]
-const saveLocal = () => localStorage.setItem('lumi.sent', JSON.stringify(LOCAL.slice(-80)));
-const CH = (() => { try { return JSON.parse(localStorage.getItem('lumi.chat')) || {}; } catch { return {}; } })();   // {no, items, at}
-CH.items = CH.items || [];
-const saveChat = () => { CH.items = CH.items.slice(-240); localStorage.setItem('lumi.chat', JSON.stringify(CH)); };
+// R422: kept in memory only (rebuilt from the sealed issues after each unlock), so a locked phone shows nothing
+const LOCAL = [];      // this phone's commands [{id,text,t,no,status,res,from?}]
+const saveLocal = () => { if (LOCAL.length > 80) LOCAL.splice(0, LOCAL.length - 80); };
+const CH = {items: []};   // {no, items, at}
+const saveChat = () => { CH.items = CH.items.slice(-240); };
 const NAMES = {sending: 'Sending', queued: 'Queued', picked: 'Working', done: 'Done', failed: 'Failed'};
 const ago = t => { const s = (Date.now() - t) / 1000; return s < 60 ? 'just now' : s < 3600 ? `${Math.round(s / 60)} min ago` : s < 86400 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} d ago`; };
 const md = s => esc(s).replace(/`([^`]+)`/g, '<code>$1</code>').replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>');   // the laptop chat's md()
@@ -372,7 +413,7 @@ function badge() {
 log.addEventListener('scroll', () => { if (unread && nearBottom()) badge(); }, {passive: true});
 $('badge').onclick = () => { toBottom(); setTimeout(badge, 50); };
 document.addEventListener('visibilitychange', () => { if (!document.hidden) badge(); });
-function repair() { $('app').hidden = true; $('pair').hidden = false; if (STANDALONE) $('stepHome').hidden = true; }
+function repair() { screen('pair'); }
 
 // ---- attachments open full screen (decrypted on the phone; HTML in a sandboxed frame, scripts never run)
 const URLS = [];
@@ -403,10 +444,14 @@ async function answer(b) {
   const el = b.closest('.ask'), a = ASKS.find(x => x.no === +el.dataset.no); if (!a) return;
   el.querySelectorAll('button').forEach(x => x.disabled = true);
   try {
-    await gh('POST', `/issues/${a.no}/comments`, {body: await seal('answer', {ok: b.dataset.ok === '1'})});
-    a.answered = b.dataset.ok === '1' ? 'Approved.' : 'Denied.'; render();
+    const ok = b.dataset.ok === '1';
+    let uv;   // R422: an Approve needs Face ID — the laptop checks the passkey's signature for exactly this approval
+    if (ok) { const as = await passkey(await sha256(`lumi-approve:${a.no}:${a.c}:1`));
+      uv = {ad: b64url(as.response.authenticatorData), cd: b64url(as.response.clientDataJSON), sig: b64url(as.response.signature)}; }
+    await gh('POST', `/issues/${a.no}/comments`, {body: await sealDev('answer', ok ? {ok, uv} : {ok})});
+    a.answered = b.dataset.ok === '1' ? 'Approved.' : 'Denied.'; $('err').textContent = ''; render();
     setTimeout(() => { ASKS = ASKS.filter(x => x !== a); render(); }, 2500);
-  } catch (err) { $('err').textContent = err.message; el.querySelectorAll('button').forEach(x => x.disabled = false); }
+  } catch (err) { $('err').textContent = err.name === 'NotAllowedError' ? 'Face ID was cancelled, so nothing was approved.' : err.message; el.querySelectorAll('button').forEach(x => x.disabled = false); }
 }
 
 function renderLaptop(s) {
@@ -448,14 +493,17 @@ const RES_AT = {};       // issue number → updated_at when its comments were l
 const STARTED = Date.now();
 const slim = r => r && ({...r, files: (r.files || []).map(({data, ...f}) => f)});
 let busy = false;
+let KEYAT = 0;
 async function refresh() {
-  if (busy) return; busy = true;
+  if (busy || !P?.k) return; busy = true;
   try {
     const issues = await gh('GET', '/issues?state=all&sort=created&direction=desc&per_page=60');
     $('err').textContent = '';
     const lab = it => new Set((it.labels || []).map(l => l.name));
     const snapIssue = issues.find(i => lab(i).has('snap'));
-    const snap = snapIssue ? await unseal('snap', snapIssue.body) : null;
+    let snap = snapIssue ? await unseal('snap', snapIssue.body) : null;
+    if (snapIssue && !snap && Date.now() - KEYAT > 15000) {   // R422: the laptop replaced the read key (a phone was unpaired)
+      KEYAT = Date.now(); if (!await getKey()) return; snap = await unseal('snap', snapIssue.body); }
     renderLaptop(snap);
     let chat = issues.find(i => i.state === 'open' && lab(i).has('chat'));
     if (!chat && snap?.chat) try { chat = await gh('GET', `/issues/${snap.chat}`); } catch {}
@@ -463,12 +511,12 @@ async function refresh() {
     const asks = [];
     for (const it of issues.filter(i => i.state === 'open' && lab(i).has('approval'))) {
       const a = await unseal('approval', it.body); if (!a) continue;
-      asks.push(ASKS.find(x => x.no === it.number) || {no: it.number, what: a.what, detail: a.detail});
+      asks.push(ASKS.find(x => x.no === it.number) || {no: it.number, what: a.what, detail: a.detail, c: a.c});
     }
     ASKS = [...asks, ...ASKS.filter(x => x.answered && !asks.includes(x))];
     for (const it of issues) {
-      const L = lab(it); if (L.has('snap') || L.has('approval') || L.has('chat')) continue;
-      const c = await unseal('cmd', it.body); if (!c) continue;
+      const L = lab(it); if (L.has('snap') || L.has('approval') || L.has('chat') || L.has('key') || L.has('hello')) continue;
+      const c = await unsealDev('cmd', it.body) || await unseal('cmd', it.body); if (!c) continue;
       const status = L.has('done') ? 'done' : L.has('failed') ? 'failed' : L.has('picked') ? 'picked' : 'queued';
       let loc = LOCAL.find(x => x.id === c.id);
       if (!loc) LOCAL.push(loc = {id: c.id, text: c.text, t: c.t, from: c.from});
@@ -493,11 +541,13 @@ async function refresh() {
 // ---- send
 const grow = () => { const m = $('msg'); m.style.height = 'auto'; m.style.height = Math.min(m.scrollHeight + 2, innerHeight * .4) + 'px'; };
 async function send() {
-  const text = $('msg').value.trim(); if (!text) return;
+  const text = $('msg').value.trim(); if (!text || !P) return;
+  if (Date.now() - LASTUV > LT.recheck) {   // R422: been a while since Face ID → check again before a command goes out
+    try { await passkey(crypto.getRandomValues(new Uint8Array(32))); } catch { $('hint').textContent = 'Face ID is needed to send.'; return; } }
   const c = {id: crypto.randomUUID(), text, t: Date.now(), status: 'sending'};
   LOCAL.push(c); saveLocal(); $('msg').value = ''; grow(); $('send').disabled = true; $('hint').textContent = '';
   render(); toBottom();
-  try { const it = await gh('POST', '/issues', {title: 'Command', body: await seal('cmd', {id: c.id, text, t: c.t})});
+  try { const it = await gh('POST', '/issues', {title: 'Command', body: await sealDev('cmd', {id: c.id, text, t: c.t})});
     Object.assign(c, {no: it.number, status: 'queued'});
   } catch (err) { c.status = 'failed'; c.res = {line: 'Not sent: ' + err.message, t: Date.now()}; }
   saveLocal(); render();
@@ -556,17 +606,135 @@ let dictMode = !SR || (IOS && STANDALONE) || localStorage.getItem('lumi.dict') =
   document.addEventListener('visibilitychange', () => { if (document.hidden && rec) rec.abort?.(); });
 }
 
-// ---- start
-if (!P) { $('pair').hidden = false; if (STANDALONE) $('stepHome').hidden = true; }
-else {
-  $('app').hidden = false;
-  if (!STANDALONE && sessionStorage.getItem('lumi.safari') && /iPhone|iPad/.test(navigator.userAgent))
-    $('hint').textContent = 'Paired in Safari. If you add Lumi to the home screen, open it there and tap Scan pairing code once more.';
-  render(); refresh();
-  setInterval(() => { if (!document.hidden) refresh(); }, 10000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) refresh(); });
-  window.addEventListener('online', refresh);
+// ---- R422: Face ID lock (WebAuthn platform passkey, userVerification required). The PRF extension turns Face ID
+// into the vault key, so the secrets can't be read without it; where PRF is missing the app is still gated by Face ID.
+const LT = Object.assign({idle: 5 * 60e3, away: 60e3, recheck: 10 * 60e3, wait: 3000}, window.__lumiLockT || {});
+let VK = null, V = null, LASTUV = 0, ACT = Date.now(), HID = 0, STARTED_APP = false;
+const b64url = buf => b64(new Uint8Array(buf)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const sha256 = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(t)));
+const saveDev = () => localStorage.setItem('lumi.dev', JSON.stringify(D));
+async function vaultKey(prf) {
+  const raw = await crypto.subtle.importKey('raw', prf, 'HKDF', false, ['deriveKey']);
+  return crypto.subtle.deriveKey({name: 'HKDF', hash: 'SHA-256', salt: enc.encode('lumi-mobile'), info: enc.encode('lumi-mobile-v2 vault')},
+    raw, {name: 'AES-GCM', length: 256}, false, ['encrypt', 'decrypt']);
 }
+async function saveVault() {
+  if (VK) { const n = crypto.getRandomValues(new Uint8Array(12));
+    const ct = new Uint8Array(await crypto.subtle.encrypt({name: 'AES-GCM', iv: n, additionalData: enc.encode('vault:' + D.id)}, VK, enc.encode(JSON.stringify(V))));
+    const all = new Uint8Array(12 + ct.length); all.set(n); all.set(ct, 12); D.vault = b64(all); delete D.plain; }
+  else D.plain = V;
+  saveDev();
+}
+async function passkey(challenge, withPrf) {   // one Face ID check with this phone's passkey
+  const as = await navigator.credentials.get({publicKey: {challenge, rpId: location.hostname, timeout: 120000, userVerification: 'required',
+    allowCredentials: [{type: 'public-key', id: unb64url(D.cred)}], ...(withPrf && D.prf ? {extensions: {prf: {eval: {first: unb64(D.salt)}}}} : {})}});
+  if (!(new Uint8Array(as.response.authenticatorData)[32] & 4)) throw Object.assign(new Error('Face ID did not confirm it was you.'), {name: 'NotAllowedError'});
+  LASTUV = Date.now();
+  return as;
+}
+function screen(which) { for (const id of ['app', 'pair', 'lock']) $(id).hidden = id !== which; if (which === 'pair' && STANDALONE) $('stepHome').hidden = true; }
+function showLock(mode, msg) {
+  const L = {setup: ['Lock Lumi with Face ID', 'Lumi will ask for Face ID when you open it, so only you can send commands to the laptop.', 'Turn on Face ID'],
+             locked: ['Lumi is locked', 'Only you can open Lumi and send commands to the laptop.', 'Unlock with Face ID'],
+             wait: ['Confirm on the laptop', 'Touch ID on the Mac to finish pairing this phone. This page carries on by itself.', ''],
+             prf: ['One more Face ID', 'Face ID once more to seal Lumi\'s keys on this phone.', 'Continue with Face ID']}[mode];
+  $('lockTitle').textContent = L[0]; $('lockMsg').textContent = msg || L[1];
+  $('lockGo').textContent = L[2]; $('lockGo').hidden = !L[2]; $('lockGo').dataset.mode = mode;
+  $('lock').classList.toggle('wait', mode === 'wait'); $('lockErr').textContent = '';
+  screen('lock');
+}
+function startSetup() { if (!PEND) return; OLDPAIR = false; showLock('setup'); }
+async function setup() {   // a new pairing: passkey (Face ID) → vault → hello to the laptop
+  const salt = crypto.getRandomValues(new Uint8Array(32));
+  const cred = await navigator.credentials.create({publicKey: {rp: {name: 'Lumi', id: location.hostname},
+    user: {id: crypto.getRandomValues(new Uint8Array(16)), name: 'Lumi on this phone', displayName: 'Lumi'},
+    challenge: crypto.getRandomValues(new Uint8Array(32)), pubKeyCredParams: [{type: 'public-key', alg: -7}],
+    authenticatorSelection: {authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required'},
+    attestation: 'none', timeout: 120000, extensions: {prf: {eval: {first: salt}}}}});
+  const pk = cred.response.getPublicKey?.(), ext = cred.getClientExtensionResults?.()?.prf || {};
+  D = {v: 2, id: PEND.id, a: PEND.a, r: PEND.r, cred: b64url(cred.rawId), salt: b64(salt), prf: !!(ext.enabled || ext.results?.first),
+       pk: pk && cred.response.getPublicKeyAlgorithm?.() === -7 ? b64(new Uint8Array(pk)) : ''};
+  V = {s: PEND.s, t: PEND.t, k: null}; PEND = null; LASTUV = Date.now();
+  VK = ext.results?.first ? await vaultKey(ext.results.first) : null;
+  if (D.prf && !VK) {   // PRF only on a get (some iPhones): one more Face ID
+    try { const as = await passkey(crypto.getRandomValues(new Uint8Array(32)), true); const r = as.getClientExtensionResults?.()?.prf?.results?.first; if (r) VK = await vaultKey(r); else D.prf = false; }
+    catch { D.prf = false; }
+  }
+  await saveVault();
+  P = {id: D.id, a: D.a, r: D.r, t: V.t, s: V.s, k: null}; KEY = DKEY = null;
+  const name = /iPhone/.test(navigator.userAgent) ? 'iPhone' : /iPad/.test(navigator.userAgent) ? 'iPad' : /Android/.test(navigator.userAgent) ? 'Android phone' : 'Phone';
+  const it = await gh('POST', '/issues', {title: 'Pair', labels: ['hello'], body: await sealDev('hello', {name, pk: D.pk, cred: D.cred})});
+  D.hello = it.number; saveDev();
+  showLock('wait'); waitWelcome();
+}
+async function unlock() {
+  const as = await passkey(crypto.getRandomValues(new Uint8Array(32)), true);
+  if (D.prf) {
+    const r = as.getClientExtensionResults?.()?.prf?.results?.first;
+    if (!r) throw new Error('Face ID worked but the keys did not open. Pair again from the laptop.');
+    VK = await vaultKey(r); const raw = unb64(D.vault);
+    V = JSON.parse(dec.decode(await crypto.subtle.decrypt({name: 'AES-GCM', iv: raw.slice(0, 12), additionalData: enc.encode('vault:' + D.id)}, VK, raw.slice(12))));
+  } else V = D.plain;
+  P = {id: D.id, a: D.a, r: D.r, t: V.t, s: V.s, k: V.k}; KEY = DKEY = null; ACT = Date.now();
+  if (!V.k && D.hello) { showLock('wait'); return waitWelcome(); }
+  if (!await getKey()) return;
+  enterApp();
+}
+async function waitWelcome() {
+  while (P && !P.k && D?.hello) {
+    try {
+      for (const cm of await gh('GET', `/issues/${D.hello}/comments?per_page=100`) || []) {
+        const w = await unsealDev('welcome', cm.body); if (!w) continue;
+        if (!w.ok) return forget('The laptop did not approve this phone. Pair again from the laptop if that was you.');
+        delete D.hello; saveDev();
+        if (await getKey()) enterApp();
+        return;
+      }
+    } catch (err) { $('lockErr').textContent = err.message; }
+    await new Promise(r => setTimeout(r, LT.wait));
+  }
+}
+async function getKey() {   // the laptop's read key, sealed for this phone in its own "key" issue
+  const issues = await gh('GET', '/issues?labels=key&state=open&per_page=100') || [];
+  const it = issues.find(i => i.state !== 'closed' && (i.labels || []).some(l => l.name === 'key') && String(i.body || '').startsWith(`lumi2:${P.id}:`));
+  const v = it && await unsealDev('key', it.body);
+  if (!v?.k) { forget('This phone was unpaired on the laptop. To use it again, choose Pair phone on the laptop.'); return false; }
+  if (v.k !== V.k) { V.k = P.k = v.k; KEY = null; CH.no = null; await saveVault(); }
+  return true;
+}
+function forget(msg) {   // unpaired / refused: wipe everything, back to the pairing screen
+  localStorage.removeItem('lumi.dev'); D = null; P = V = VK = null; KEY = DKEY = null; wipeView();
+  screen('pair'); $('pairErr').textContent = msg;
+}
+function wipeView() { LOCAL.length = 0; CH.items = []; CH.no = null; ASKS = []; SIG = ''; log.innerHTML = ''; for (const k in RES) delete RES[k]; for (const k in RES_AT) delete RES_AT[k]; }
+function lock() { if (!P) return; P = V = VK = null; KEY = DKEY = null; wipeView(); closeViewer(); showLock('locked'); }
+function enterApp() {
+  screen('app');
+  if (!STANDALONE && sessionStorage.getItem('lumi.safari') && /iPhone|iPad/.test(navigator.userAgent))
+    $('hint').textContent = 'Paired in Safari. If you add Lumi to the home screen, open it there and pair once more.';
+  render(true); refresh();
+  if (STARTED_APP) return; STARTED_APP = true;
+  setInterval(() => { if (P && !document.hidden) refresh(); }, 10000);
+  window.addEventListener('online', () => P && refresh());
+}
+$('lockGo').onclick = async () => {
+  const mode = $('lockGo').dataset.mode; $('lockGo').disabled = true; $('lockErr').textContent = '';
+  try { mode === 'setup' ? await setup() : await unlock(); }
+  catch (err) { $('lockErr').textContent = err.name === 'NotAllowedError' ? 'Face ID was cancelled. Tap the button to try again.'
+    : err.name === 'NotSupportedError' ? 'This browser cannot use Face ID here. Open Lumi from the home screen on the iPhone.' : (err.message || 'That did not work. Try again.'); }
+  finally { $('lockGo').disabled = false; }
+};
+for (const ev of ['pointerdown', 'keydown', 'input']) addEventListener(ev, () => { ACT = Date.now(); }, {passive: true, capture: true});
+setInterval(() => { if (P && Date.now() - ACT > LT.idle) lock(); }, Math.min(15000, LT.idle));
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { HID = Date.now(); return; }
+  if (P && HID && Date.now() - HID > LT.away) lock(); else if (P) refresh();
+});
+
+// ---- start
+if (PEND) startSetup();
+else if (D?.cred) { showLock('locked'); if (!document.hidden) unlock().catch(() => {}); }   // Face ID at once where allowed, else the button
+else { screen('pair'); if (HADOLD || OLDPAIR) $('pairErr').textContent = 'Lumi now locks with Face ID and each phone needs the laptop\'s OK. Pair once more: on the laptop choose Pair phone.'; }
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body></html>
