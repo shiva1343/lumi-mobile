@@ -128,12 +128,81 @@ textarea::placeholder{color:var(--dim)}
 #lock h1{font-size:28px;margin:0} #lock p{color:var(--dim);margin:0;max-width:36ch}
 #lock .pbtn{align-self:stretch} #lockErr{color:var(--bad);font-size:14px;min-height:20px}
 #lock.wait svg{animation:lockpulse 1.6s ease-in-out infinite} @keyframes lockpulse{50%{opacity:.35}}
+/* R520: finance on the phone. Two quiet tiles under the header; each opens a sheet. The one bold thing is the hero
+   figure (rounded SF numerals) with its ribbon: the 25th→24th cycle with bill ticks (Personal), or each job's money bar
+   (Studio). Amounts are tabular and right-aligned; sections fold (details); "Hide amounts" blurs every figure. */
+#fin{flex:none;display:grid;grid-template-columns:1fr 1fr;gap:var(--s2);padding:var(--s2) var(--s4) 0}
+.ftile{min-height:56px;border-radius:12px;border:1px solid var(--line);background:var(--glass);padding:8px 12px;text-align:left;cursor:pointer;display:flex;flex-direction:column;justify-content:center;gap:1px}
+.ftile:active{background:rgba(157,139,255,.1)}
+.ftile b{font-size:13px;font-weight:600} .ftile span{font-size:12px;color:var(--dim);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ftile[data-k=s]{border-left:2px solid var(--live)} .ftile[data-k=p]{border-left:2px solid var(--accent)}
+.num,.amt{font-variant-numeric:tabular-nums;font-feature-settings:"tnum"}
+body.hideamt .amt{filter:blur(7px);user-select:none} .amt{transition:filter .2s}
+#fsheet{position:fixed;inset:0;z-index:4;background:var(--bg);display:flex;flex-direction:column;max-width:640px;margin:0 auto;animation:rise .28s cubic-bezier(.2,.9,.3,1)}
+@keyframes rise{from{transform:translateY(24px)}}
+#fsheet .top{flex:none;display:flex;align-items:center;gap:var(--s2);padding:calc(env(safe-area-inset-top) + var(--s2)) var(--s2) var(--s2) var(--s4);border-bottom:1px solid var(--line);background:rgba(10,12,20,.55);backdrop-filter:blur(24px);-webkit-backdrop-filter:blur(24px)}
+#fTitle{flex:1;min-width:0;margin:0;font-size:17px;font-weight:650}
+#fsheet .top button{min-width:44px;min-height:44px;border:0;background:none;color:var(--accent);font-weight:600;cursor:pointer;display:grid;place-items:center;padding:0 8px}
+#fsheet .top svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#fHide[aria-pressed=true]{color:var(--warn)}
+#fBody{flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding:0 var(--s4) calc(env(safe-area-inset-bottom) + var(--s5))}
+#fPull{height:0;overflow:hidden;display:grid;place-items:center;color:var(--dim);font-size:12.5px;transition:height .2s}
+#fPull.on{height:40px}
+.fwhen{display:flex;justify-content:space-between;align-items:center;gap:var(--s2);color:var(--dim);font-size:12.5px;padding:var(--s2) 0}
+.fwhen button{background:none;border:0;color:var(--accent);font-size:12.5px;min-height:44px;padding:0;cursor:pointer}
+.fhero{padding:var(--s3) 0 var(--s2)}
+.fhero small{display:block;color:var(--dim);font-size:13px}
+.fhero .big{font:600 40px/1.1 ui-rounded,"SF Pro Rounded",-apple-system,system-ui,sans-serif;letter-spacing:-.02em;margin:2px 0 0;display:inline-block}
+.fhero .big.neg{color:var(--bad)}
+.fhero p{margin:4px 0 0;color:var(--dim);font-size:13px}
+.ribbon{position:relative;height:30px;margin:var(--s3) 0 2px}
+.ribbon .rail{position:absolute;left:0;right:0;top:13px;height:3px;border-radius:2px;background:rgba(255,255,255,.08)}
+.ribbon .gone{position:absolute;left:0;top:13px;height:3px;border-radius:2px;background:linear-gradient(90deg,#6d5dfc,var(--accent))}
+.ribbon .tick{position:absolute;top:8px;width:9px;height:13px;margin-left:-4.5px;border-radius:3px;border:1.5px solid var(--dim);background:var(--bg)}
+.ribbon .tick.paid{background:var(--ok);border-color:var(--ok)} .ribbon .tick.soon{border-color:var(--warn)}
+.ribbon .now{position:absolute;top:5px;width:2px;height:19px;margin-left:-1px;background:var(--text);border-radius:1px}
+.rlabels{display:flex;justify-content:space-between;color:var(--dim);font-size:11.5px}
+.ftrio{display:grid;grid-template-columns:repeat(3,1fr);margin:var(--s4) 0 var(--s2);border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.ftrio div{padding:10px 0 10px 10px;border-left:1px solid var(--line)} .ftrio div:first-child{border-left:0;padding-left:0}
+.ftrio small{display:block;color:var(--dim);font-size:12px} .ftrio b{font-size:16px;font-weight:600}
+#fBody details{border-bottom:1px solid var(--line)}
+#fBody summary{list-style:none;display:grid;grid-template-columns:1fr auto 16px;align-items:center;gap:var(--s2);min-height:52px;cursor:pointer;font-weight:600;font-size:15px}
+#fBody summary::-webkit-details-marker{display:none}
+#fBody summary::after{content:"";width:8px;height:8px;border-right:1.6px solid var(--dim);border-bottom:1.6px solid var(--dim);transform:rotate(45deg);justify-self:center;transition:transform .2s}
+#fBody details[open]>summary::after{transform:rotate(225deg)}
+#fBody summary .amt,#fBody summary .s{font-weight:500;color:var(--dim);font-size:14px}
+.rows{padding:0 0 var(--s3)}
+.row{display:grid;grid-template-columns:18px 1fr auto;gap:2px var(--s2);align-items:baseline;padding:7px 0;font-size:14.5px}
+.row .ic{color:var(--dim);font-size:12px} .row .ic.ok{color:var(--ok)}
+.row .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap} .row .nm small{color:var(--dim);font-size:12px;margin-left:6px}
+.row .amt{text-align:right} .row.done .nm{color:var(--dim)} .row .amt.in{color:var(--ok)}
+.sub{color:var(--dim);font-size:12.5px;padding:2px 0 6px 26px}
+.card{border:0!important;margin-left:0}
+.card>summary{font-weight:500!important;min-height:56px!important}
+.card>summary .cl{display:flex;flex-direction:column} .card>summary .cl small{color:var(--warn);font-size:12px;font-weight:500}
+.kv{display:grid;grid-template-columns:1fr auto;gap:0 var(--s3);padding:0 0 var(--s3);font-size:14.5px}
+.kv span{color:var(--dim);padding:6px 0} .kv b{font-weight:500;text-align:right;padding:6px 0}
+.job>summary{grid-template-columns:1fr auto 16px!important;min-height:auto!important;padding:var(--s3) 0}
+.job .jn{display:flex;flex-direction:column;gap:2px;min-width:0} .job .jn small{color:var(--dim);font-size:12.5px;font-weight:500}
+.mbar{position:relative;height:6px;border-radius:3px;background:rgba(255,255,255,.07);margin-top:8px;overflow:visible}
+.mbar .rcv{position:absolute;left:0;top:0;bottom:0;border-radius:3px;background:var(--live)}
+.mbar .spt{position:absolute;top:-3px;width:2px;height:12px;margin-left:-1px;background:var(--warn);border-radius:1px}
+.mbar .bud{position:absolute;top:-3px;width:2px;height:12px;margin-left:-1px;background:var(--text);opacity:.55;border-radius:1px}
+.legend{display:flex;gap:var(--s3);color:var(--dim);font-size:11.5px;padding:2px 0 var(--s2);flex-wrap:wrap}
+.legend i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+.fnote{color:var(--dim);font-size:12.5px;padding:var(--s3) 0}
+.fnote.warn{color:var(--warn)}
+.fempty{color:var(--dim);text-align:center;padding:30dvh var(--s4) 0}
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 </style></head>
 <body>
 <main id="app" hidden>
   <header><h1>Lumi</h1><button id="badge" type="button" hidden aria-live="polite"></button><div id="laptop" role="status"><i></i><span>Checking…</span></div></header>
   <p id="err" role="alert"></p>
+  <div id="fin" role="group" aria-label="Finance">
+    <button class="ftile" type="button" data-k="s"><b>Studio finance</b><span id="ftS">Waiting for the laptop</span></button>
+    <button class="ftile" type="button" data-k="p"><b>Personal</b><span id="ftP">Waiting for the laptop</span></button>
+  </div>
   <div class="log" id="log" aria-live="polite"></div>
   <form class="compose" id="form" onsubmit="return false">
     <p id="hint" role="status"></p>
@@ -152,6 +221,14 @@ textarea::placeholder{color:var(--dim)}
 <section id="viewer" hidden role="dialog" aria-labelledby="vName">
   <div class="top"><button id="vClose" type="button">Close</button><span id="vName"></span></div>
   <div id="vBody"></div>
+</section>
+<section id="fsheet" hidden role="dialog" aria-labelledby="fTitle">
+  <div class="top">
+    <h2 id="fTitle"></h2>
+    <button id="fHide" type="button" aria-pressed="false" aria-label="Hide amounts"><svg viewBox="0 0 24 24"><path d="M2.5 12s3.5-6.5 9.5-6.5 9.5 6.5 9.5 6.5-3.5 6.5-9.5 6.5S2.5 12 2.5 12z"/><circle cx="12" cy="12" r="2.8"/></svg></button>
+    <button id="fClose" type="button">Done</button>
+  </div>
+  <div id="fBody"><div id="fPull" aria-hidden="true">Release to refresh</div><div id="fIn"></div></div>
 </section>
 <section id="lock" hidden aria-labelledby="lockTitle">
   <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="10.5" width="14" height="10" rx="2.5"/><path d="M8.5 10.5V7.5a3.5 3.5 0 0 1 7 0v3M12 14.5v2"/></svg>
@@ -554,6 +631,7 @@ async function refresh() {
     if (snapIssue && !snap && Date.now() - KEYAT > 15000) {   // R422: the laptop replaced the read key (a phone was unpaired)
       KEYAT = Date.now(); if (await getKey() !== true) return; snap = await unseal('snap', snapIssue.body); }
     renderLaptop(snap);
+    if (snap?.fin) { SNAPFIN = snap.fin; await syncFin(snap.fin); }
     let chat = issues.find(i => i.state === 'open' && lab(i).has('chat'));
     if (!chat && snap?.chat) try { chat = await gh('GET', `/issues/${snap.chat}`); } catch {}
     await syncChat(chat);
@@ -564,7 +642,7 @@ async function refresh() {
     }
     ASKS = [...asks, ...ASKS.filter(x => x.answered && !asks.includes(x))];
     for (const it of issues) {
-      const L = lab(it); if (L.has('snap') || L.has('approval') || L.has('chat') || L.has('key') || L.has('hello') || L.has('att')) continue;
+      const L = lab(it); if (L.has('snap') || L.has('approval') || L.has('chat') || L.has('key') || L.has('hello') || L.has('att') || L.has('fin') || L.has('finreq')) continue;
       const c = await unsealDev('cmd', it.body) || await unseal('cmd', it.body); if (!c) continue;
       const status = L.has('done') ? 'done' : L.has('failed') ? 'failed' : L.has('picked') ? 'picked' : 'queued';
       let loc = LOCAL.find(x => x.id === c.id);
@@ -585,6 +663,135 @@ async function refresh() {
     saveLocal(); render();
   } catch (err) { $('err').textContent = navigator.onLine ? err.message : 'No connection. Messages wait here and go out when you are back online.'; }
   finally { busy = false; }
+}
+
+// ---- R520: finance on the phone, read-only. The laptop keeps ONE sealed "fin" issue ({p: personal, s: studio, t},
+// read key, like the snapshot) up to date; its number rides in the snapshot. Pull down in a sheet (or Refresh) asks
+// the laptop to re-read now: an issue labelled "finreq", sealed with this phone's key. Kept in memory only.
+const FIN = {no: null, body: '', d: null, open: null, ask: 0, t0: 0};
+const inr = n => n == null ? '—' : (n < 0 ? '−' : '') + '₹' + Math.abs(Math.round(n)).toLocaleString('en-IN');
+const inrS = n => { const a = Math.abs(n || 0), s = n < 0 ? '−' : ''; return a >= 1e7 ? `${s}₹${(a / 1e7).toFixed(2)} Cr` : a >= 1e5 ? `${s}₹${(a / 1e5).toFixed(a >= 1e6 ? 1 : 2)} L` : s + '₹' + Math.round(a).toLocaleString('en-IN'); };
+const A = (n, cls = '') => `<span class="amt ${cls}">${inr(n)}</span>`;
+const dShort = s => { if (!s) return ''; const d = new Date(s + 'T00:00'); return isNaN(d) ? esc(s) : d.toLocaleDateString('en-IN', {day: 'numeric', month: 'short'}); };
+let HIDE = localStorage.getItem('lumi.hideAmt') === '1';
+function setHide(on) { HIDE = on; localStorage.setItem('lumi.hideAmt', on ? '1' : '0'); document.body.classList.toggle('hideamt', on);
+  $('fHide').setAttribute('aria-pressed', String(on)); $('fHide').setAttribute('aria-label', on ? 'Show amounts' : 'Hide amounts'); }
+setHide(HIDE);
+$('fHide').onclick = () => setHide(!HIDE);
+async function syncFin(no) {
+  if (!no) return;
+  let it; try { it = await gh('GET', `/issues/${no}`); } catch { return; }
+  if (!it || it.body === FIN.body && FIN.no === no) return;
+  const v = await unseal('fin', it.body); if (!v) return;
+  Object.assign(FIN, {no, body: it.body, d: v});
+  if (FIN.ask && v.t > FIN.t0) FIN.ask = 0;
+  tiles(); if (FIN.open) drawFin();
+}
+function tiles() {
+  const d = FIN.d; if (!d) return;
+  const p = d.p || {}, s = d.s || {};
+  $('ftP').innerHTML = p.offline ? 'Not available' : `<span class="amt">${inrS(p.after)}</span> left over`;
+  $('ftS').innerHTML = s.offline ? 'Not available' : `<span class="amt">${inrS(s.due)}</span> to collect`;
+}
+function openFin(k) {
+  FIN.open = k; $('fTitle').textContent = k === 'p' ? 'Personal' : 'Studio finance';
+  $('fsheet').hidden = false; $('fBody').scrollTop = 0; drawFin(); $('fClose').focus();
+}
+function closeFin() { FIN.open = null; $('fsheet').hidden = true; $('fIn').innerHTML = ''; }
+$('fin').onclick = e => { const b = e.target.closest('.ftile'); if (b) openFin(b.dataset.k); };
+$('fClose').onclick = closeFin;
+addEventListener('keydown', e => { if (e.key === 'Escape' && FIN.open) closeFin(); });
+function when() {
+  const t = FIN.d?.t;
+  return `<div class="fwhen"><span>${FIN.ask ? 'Asking the laptop for fresh numbers…' : t ? 'Checked ' + ago(t) + ' on the laptop' : ''}</span><button type="button" id="fRef">Refresh</button></div>`;
+}
+function drawFin() {
+  const d = FIN.d, k = FIN.open; if (!k) return;
+  const keep = new Set([...$('fIn').querySelectorAll('details[data-id]')].filter(x => x.open).map(x => x.dataset.id)), had = $('fIn').children.length;
+  const x = d?.[k];
+  $('fIn').innerHTML = !d ? `${when()}<p class="fempty">The laptop has not sent the numbers yet. They come as soon as it is awake.</p>`
+    : x.offline ? `${when()}<p class="fempty">${esc(x.error || 'Not available right now.')}</p>` : when() + (k === 'p' ? personalHTML(x) : studioHTML(x));
+  if (had) $('fIn').querySelectorAll('details[data-id]').forEach(el => { el.open = keep.has(el.dataset.id); });
+  $('fRef').onclick = askFin;
+}
+const det = (id, open, sum, right, body) => `<details data-id="${id}"${open ? ' open' : ''}><summary><span>${sum}</span>${right}</summary>${body}</details>`;
+function personalHTML(p) {
+  // the cycle ribbon: the 25th → 24th, today, and every bill as a tick (filled = paid, amber = due in 10 days)
+  const m = /(\d+ \w+) – (\d+ \w+)/.exec(p.cycle || ''), today = new Date();
+  let a = null, z = null;
+  const md2 = (t, y) => { const [dd, mm] = t.split(' '), mi = 'JanFebMarAprMayJunJulAugSepOctNovDec'.indexOf(mm.slice(0, 3)) / 3; return mi < 0 ? null : new Date(y, mi, +dd); };   // Safari-safe
+  if (m) { const y = today.getFullYear(); a = md2(m[1], y); z = md2(m[2], y); }
+  if (a && z) {
+    if (z < a) { if (today.getMonth() >= 6) z.setFullYear(z.getFullYear() + 1); else a.setFullYear(a.getFullYear() - 1); } z.setHours(23, 59); }
+  const pos = s => { if (!a || !s) return null; const t = new Date(s + 'T12:00'); return Math.min(100, Math.max(0, (t - a) / (z - a) * 100)); };
+  const soon = new Set((p.due || []).map(u => u.item + u.date));
+  const all = [...(p.bills || []), ...(p.cards || []).flatMap(c => c.rows.map(r => ({...r, planned: r.amt})))];
+  const nowP = a ? Math.min(100, Math.max(0, (today - a) / (z - a) * 100)) : 0;
+  const ribbon = a ? `<div class="ribbon" role="img" aria-label="Cycle ${esc(p.cycle)}: ${all.filter(r => r.done).length} of ${all.length} bills paid">
+      <div class="rail"></div><div class="gone" style="width:${nowP}%"></div>
+      ${all.map(r => { const x = pos(r.date); return x == null ? '' : `<i class="tick${r.done ? ' paid' : soon.has(r.item + r.date) ? ' soon' : ''}" style="left:${x}%"></i>`; }).join('')}
+      <i class="now" style="left:${nowP}%"></i></div><div class="rlabels"><span>${esc(m[1])}</span><span>${esc(m[2])}</span></div>` : '';
+  const end = m ? m[2] : 'the end of the cycle';
+  let h = `<div class="fhero"><small>Left over by ${esc(end)}</small><span class="big amt${p.after < 0 ? ' neg' : ''}">${inr(p.after)}</span>
+    <p>In the bank now ${A(p.now)}</p>${ribbon}</div>
+    <div class="ftrio"><div><small>Received</small><b>${A(p.received)}</b></div><div><small>Paid</small><b>${A(p.paid)}</b></div><div><small>Still to pay</small><b>${A(p.still)}</b></div></div>`;
+  const due = p.due || [];
+  h += det('due', true, 'Due in the next 10 days', due.length ? A(due.reduce((s, u) => s + u.amt, 0)) + '' : '<span class="s">Nothing</span>',
+    `<div class="rows">${due.map(u => `<div class="row"><span class="ic">●</span><span class="nm">${esc(u.item)}<small>${dShort(u.date)}</small></span>${A(u.amt)}</div>`).join('') || '<p class="sub">No unpaid bills in the next 10 days.</p>'}</div>`);
+  const bills = p.bills || [], paidN = bills.filter(r => r.done).length;
+  h += det('bills', false, 'Bills this cycle', `<span class="s">${paidN} of ${bills.length} paid</span>`,
+    `<div class="rows">${bills.map(r => `<div class="row${r.done ? ' done' : ''}"><span class="ic${r.done ? ' ok' : ''}">${r.done ? '✓' : '○'}</span><span class="nm">${esc(r.item)}<small>${dShort(r.date)}</small></span>${A(r.done && r.actual != null ? r.actual : r.planned)}</div>`).join('')}</div>`);
+  const cards = p.cards || [];
+  if (cards.length) h += det('cards', true, 'Cards', `<span class="s">Unbilled ${A(cards.reduce((s, c) => s + c.unbilled, 0))}</span>`,
+    `<div class="rows">${cards.map((c, i) => `<details class="card" data-id="card${i}"><summary><span class="cl">${esc(c.label)}${c.unbilled ? `<small>Unbilled ${A(c.unbilled)}</small>` : ''}</span>${A(c.billed + c.unbilled)}</summary>
+      <div class="kv"><span>Billed</span><b>${A(c.billed)}</b><span>Unbilled (estimate)</span><b>${A(c.unbilled)}</b><span>Paid</span><b>${c.paid} of ${c.n}</b></div>
+      ${c.rows.map(r => `<div class="row${r.done ? ' done' : ''}"><span class="ic${r.done ? ' ok' : ''}">${r.done ? '✓' : '○'}</span><span class="nm">${esc(r.item)}<small>${r.billed ? 'billed' : 'unbilled'}</small></span>${A(r.amt)}</div>`).join('')}
+      ${c.alerts.length ? `<p class="sub">Card spends since ${dShort(c.since)}: ${A(c.alerts_total)}</p>${c.alerts.map(t => `<div class="row"><span class="ic">${t.refund ? '↩' : '·'}</span><span class="nm">${esc(t.merchant || 'Card spend')}<small>${dShort(t.date)}</small></span>${A(t.refund ? -t.amt : t.amt, t.refund ? 'in' : '')}</div>`).join('')}` : ''}
+    </details>`).join('')}</div>`);
+  const inc = p.income || [];
+  if (inc.length) h += det('income', false, 'Income this cycle', `<span class="s">${A(p.received + p.tocome)}</span>`,
+    `<div class="rows">${inc.map(r => `<div class="row${r.done ? ' done' : ''}"><span class="ic${r.done ? ' ok' : ''}">${r.done ? '✓' : '○'}</span><span class="nm">${esc(r.item)}<small>${dShort(r.date)}</small></span>${A(r.done && r.actual != null ? r.actual : r.planned, 'in')}</div>`).join('')}</div>`);
+  const r = p.reserve || {};
+  h += det('reserve', false, 'Reserve fund', `<span class="s">${r.clears ? 'clears ' + esc(r.clears) : ''}</span>`,
+    `<div class="kv"><span>Balance now</span><b>${A(r.balance)}</b>${r.rate != null ? `<span>Rate</span><b>${esc(r.rate)}%</b>` : ''}<span>Clears</span><b>${esc(r.clears || '—')}</b><span>Peak</span><b>${A(r.peak)}${r.peak_month ? ` <small>${esc(r.peak_month)}</small>` : ''}</b></div>`);
+  h += `<p class="fnote${p.update_due ? ' warn' : ''}">${p.updated ? `Numbers last updated in the app on ${dShort(p.updated)}.` : ''}${p.update_due ? ' The weekly update is due.' : ''}</p>`;
+  return h;
+}
+function studioHTML(s) {
+  let h = `<div class="fhero"><small>To collect</small><span class="big amt">${inr(s.due)}</span>
+    <p>${s.overdue_in ? `Overdue ${A(s.overdue_in)} on ${s.overdue_n} stage${s.overdue_n === 1 ? '' : 's'}` : 'Nothing overdue'}</p></div>
+    <div class="ftrio"><div><small>Received</small><b>${A(s.received)}</b></div><div><small>Spent</small><b>${A(s.spent)}</b></div><div><small>Cash in hand</small><b>${A(s.cash)}</b></div></div>
+    <div class="legend"><span><i style="background:var(--live)"></i>Received</span><span><i style="background:var(--warn)"></i>Spent</span><span><i style="background:var(--text);opacity:.55"></i>Budget</span><span>of the quote</span></div>`;
+  const jobs = s.jobs || [];
+  if (!jobs.length) h += '<p class="fnote">No active jobs.</p>';
+  jobs.forEach((j, i) => {
+    const q = Math.max(j.quoted, j.spent, j.budget, 1), pc = n => Math.min(100, n / q * 100);
+    const bar = `<div class="mbar" aria-hidden="true"><div class="rcv" style="width:${pc(j.received)}%"></div>${j.budget ? `<i class="bud" style="left:${pc(j.budget)}%"></i>` : ''}<i class="spt" style="left:${pc(j.spent)}%"></i></div>`;
+    const kv = [['Quoted', j.quoted], ['Budget', j.budget], ['Spent', j.spent], ['Received', j.received], ['Due', j.due]].map(([k, v]) => `<span>${k}</span><b>${A(v)}</b>`).join('')
+      + (j.overdue ? `<span>Overdue</span><b>${A(j.overdue, '')}</b>` : '') + (j.margin != null ? `<span>Margin (projected)</span><b>${esc(Math.round(j.margin))}%</b>` : '');
+    h += `<details class="job" data-id="job${i}"${jobs.length === 1 ? ' open' : ''}><summary><span class="jn">${esc(j.client)}${j.code ? ` <small>${esc(j.code)}${j.site ? ', ' + esc(j.site) : ''}</small>` : ''}<small>${esc(j.stage)}${j.active ? '' : ' (not active)'}</small>${bar}</span>${A(j.due)}</summary>
+      <div class="kv">${kv}</div>
+      ${j.next ? `<p class="sub" style="padding-left:0">Next payment: ${esc(j.next.name)}${j.next.date ? ', ' + dShort(j.next.date) : ''} ${A(j.next.amt)}</p>` : ''}
+      ${j.stages.length ? `<div class="rows">${j.stages.map(m => `<div class="row${m.left ? '' : ' done'}"><span class="ic${m.left ? '' : ' ok'}">${m.left ? (m.late ? '!' : '○') : '✓'}</span><span class="nm">${esc(m.name)}<small>${m.late ? m.late + ' days late' : dShort(m.date)}</small></span>${A(m.left || m.amt)}</div>`).join('')}</div>` : ''}
+      ${j.over.length ? `<p class="sub" style="padding-left:0">Over budget</p><div class="rows">${j.over.map(c => `<div class="row"><span class="ic">!</span><span class="nm">${esc(c.name)}<small>budget ${inr(c.budget)}</small></span>${A(c.spent)}</div>`).join('')}</div>` : ''}
+    </details>`;
+  });
+  return h;
+}
+async function askFin() {
+  if (!P || FIN.ask && Date.now() - FIN.ask < 15000) return;
+  FIN.ask = Date.now(); FIN.t0 = FIN.d?.t || 0; drawFin();
+  try { await gh('POST', '/issues', {title: 'Refresh', labels: ['finreq'], body: await sealDev('finreq', {t: Date.now()})}); }
+  catch (err) { FIN.ask = 0; $('err').textContent = err.message; drawFin(); return; }
+  for (let i = 0; i < 15 && FIN.ask && P; i++) { await new Promise(r => setTimeout(r, 2000)); await syncFin(FIN.no || SNAPFIN); }
+  if (FIN.ask) { FIN.ask = 0; drawFin(); }
+}
+let SNAPFIN = null;
+{ // pull to refresh inside the sheet
+  const b = $('fBody'), pull = $('fPull'); let y0 = null, arm = false;
+  b.addEventListener('touchstart', e => { y0 = b.scrollTop <= 0 ? e.touches[0].clientY : null; arm = false; }, {passive: true});
+  b.addEventListener('touchmove', e => { if (y0 == null) return; arm = e.touches[0].clientY - y0 > 70; pull.classList.toggle('on', arm); }, {passive: true});
+  b.addEventListener('touchend', () => { if (arm) askFin(); y0 = null; arm = false; pull.classList.remove('on'); });
 }
 
 // ---- send
@@ -869,7 +1076,7 @@ function forget(msg) {   // unpaired / refused: wipe everything, back to the pai
   localStorage.removeItem('lumi.dev'); D = null; SESS = null; P = V = VK = null; KEY = DKEY = null; wipeView();
   screen('pair'); $('pairErr').textContent = msg;
 }
-function wipeView() { for (const p of PICKS) if (p.url) URL.revokeObjectURL(p.url); PICKS = []; $('tray').innerHTML = ''; ETAG.clear(); LOCAL.length = 0; CH.items = []; CH.no = null; ASKS = []; SIG = ''; log.innerHTML = ''; for (const k in RES) delete RES[k]; for (const k in RES_AT) delete RES_AT[k]; }
+function wipeView() { closeFin(); Object.assign(FIN, {no: null, body: '', d: null, ask: 0}); SNAPFIN = null; $('ftS').textContent = $('ftP').textContent = 'Waiting for the laptop'; for (const p of PICKS) if (p.url) URL.revokeObjectURL(p.url); PICKS = []; $('tray').innerHTML = ''; ETAG.clear(); LOCAL.length = 0; CH.items = []; CH.no = null; ASKS = []; SIG = ''; log.innerHTML = ''; for (const k in RES) delete RES[k]; for (const k in RES_AT) delete RES_AT[k]; }
 function lock() { if (!P) return; SESS = null; P = V = VK = null; KEY = DKEY = null; wipeView(); closeViewer(); showLock('locked'); }
 function enterApp() {
   screen('app');
